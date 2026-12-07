@@ -60,10 +60,12 @@ describe("agyImageGen", () => {
         prompt: "테스트 이미지",
         size: "1024x1024",
         references: [Buffer.from("ref-data").toString("base64")],
+        abortSignal: null,
         brainDir,
         execFn: async (_bin, args, opts) => {
           capturedWorkDir = opts.cwd;
           assert.ok(args.includes("--dangerously-skip-permissions"));
+          assert.equal("signal" in opts, false);
           return {
             stdout: JSON.stringify({
               conversation_id: "conv-123",

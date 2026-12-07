@@ -126,6 +126,10 @@ import { preserveOutsideMask } from "./lib/maskedEdit.js";
 import { logEvent, logError } from "./lib/logger.js";
 import { applyOrientationDirective } from "./lib/orientationPrompt.js";
 import {
+  generateImageViaAgy,
+  normalizeImageBackend,
+} from "./lib/agyImageGen.js";
+import {
   MAX_EVENT_STREAMS,
   hasJobEventReplayGap,
   oldestJobEventId,
@@ -168,6 +172,7 @@ const HAS_API_KEY = !!apiKey;
 // The default route is the Images API with IMAGE_API_MODEL — see lib/models.js.
 const RESPONSES_MODEL = IMAGE_MODEL;
 const RESPONSES_IMAGE_MODEL_LABEL = "gpt-image-2:auto";
+const IMAGE_BACKEND = normalizeImageBackend(process.env.IMA2_IMAGE_BACKEND);
 
 // Name the image tool explicitly instead of "required" whenever it is the only
 // tool (upstream cb31f3f6). On paper the two are equivalent with a single tool;
@@ -920,6 +925,50 @@ async function generateViaOAuth(prompt, quality, size, moderation = "auto", refe
         imageModel: null,
       }),
     };
+  }
+
+  if (IMAGE_BACKEND === "agy" || IMAGE_BACKEND === "auto") {
+    const baseUserPrompt = hasRefs && !promptMutationDisabled ? boostRefPrompt(prompt) : prompt;
+    const textPrompt = applyOrientationDirective(baseUserPrompt, size);
+    const onAgyPhase = requestId || onPhaseEvent
+      ? (phase) => {
+          if (requestId) setJobPhase(requestId, phase);
+          onPhaseEvent?.(phase);
+        }
+      : undefined;
+    try {
+      const agyRes = await generateImageViaAgy({
+        prompt: textPrompt,
+        quality,
+        size,
+        references,
+        detectMime: detectImageMimeFromB64,
+        requestId,
+        abortSignal,
+        onPhase: onAgyPhase,
+      });
+      return {
+        b64: agyRes.b64,
+        usage: agyRes.usage,
+        webSearchCalls: 0,
+        codexAccount: "agy",
+        promptRuntime: buildPromptRuntimeMetadata({
+          prompt,
+          userPrompt: textPrompt,
+          developerPrompt: null,
+          tools: [{ type: "agy_image_generator" }],
+          systemPromptOpts,
+          hasRefs,
+          route: "agy-image-generator",
+          model: "agy",
+          imageModel: "agy-image-generator",
+          reasoningEffort: process.env.IMA2_AGY_EFFORT || "low",
+        }),
+      };
+    } catch (agyErr) {
+      if (IMAGE_BACKEND === "agy") throw agyErr;
+      console.warn(`${tag} agy failed in auto mode (${agyErr.message}); falling back to OAuth`);
+    }
   }
 
   if (IMAGE_ROUTE === "images") {
@@ -2323,7 +2372,8 @@ app.get("/api/health", async (req, res) => {
   const base = {
     ok: true,
     version: __pkg.version,
-    provider: "oauth",
+    provider: IMAGE_BACKEND === "agy" ? "agy" : "oauth",
+    imageBackend: IMAGE_BACKEND,
     directImageApi: false,
     directImageModel: null,
     imageRoute: IMAGE_ROUTE,
@@ -3799,6 +3849,41 @@ async function editViaOAuth(prompt, imageB64, quality, size, moderation = "auto"
   // skipped when the UI default prompt toggle is off.
   const baseUserPrompt = promptMutationDisabled ? prompt : boostRefPrompt(prompt);
   const userPrompt = applyOrientationDirective(baseUserPrompt, size);
+  if (IMAGE_BACKEND === "agy" || IMAGE_BACKEND === "auto") {
+    try {
+      const agyRes = await generateImageViaAgy({
+        prompt: userPrompt,
+        quality,
+        size,
+        references: imageB64 ? [imageB64] : [],
+        detectMime: detectImageMimeFromB64,
+        abortSignal,
+        onPhase: onPhase || undefined,
+      });
+      return {
+        b64: agyRes.b64,
+        usage: agyRes.usage,
+        webSearchCalls: 0,
+        codexAccount: "agy",
+        promptRuntime: buildPromptRuntimeMetadata({
+          prompt,
+          userPrompt,
+          developerPrompt: null,
+          tools: [{ type: "agy_image_generator" }],
+          systemPromptOpts,
+          hasRefs: !!imageB64,
+          route: "agy-image-generator",
+          model: "agy",
+          imageModel: "agy-image-generator",
+          reasoningEffort: process.env.IMA2_AGY_EFFORT || "low",
+        }),
+      };
+    } catch (agyErr) {
+      if (IMAGE_BACKEND === "agy") throw agyErr;
+      console.warn(`[edit] agy failed in auto mode (${agyErr.message}); falling back to OAuth`);
+    }
+  }
+
   if (IMAGE_ROUTE === "images") {
     // The proxy rejects masks; say in words what the mask meant. /api/edit
     // restores every unmasked pixel from the source afterwards regardless.

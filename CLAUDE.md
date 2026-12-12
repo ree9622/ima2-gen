@@ -36,6 +36,10 @@ macOS/zsh에서 원격 배포 명령을 `ssh asrock "...$(command)..."`처럼 �
 
 운영 ima2-gen 내부 health는 현재 기본 포트 `3333`의 `http://127.0.0.1:3333/api/health`로 확인한다. 임의 포트를 추측하지 말고 포트가 바뀐 경우 README의 `PORT` 기본값과 실제 리슨 소켓을 먼저 대조하며, 성공 판정은 HTTP 200과 응답 PID가 `systemctl show -p MainPID --value ima2-gen.service`와 같은지 확인한다.
 
+On Windows worktrees, a junctioned canonical `node_modules` may contain `better-sqlite3` built for Node 22 (ABI 127). If the current Node 24 runtime reports `NODE_MODULE_VERSION 127 ... requires 137`, do not rebuild the shared junction. Put the installed `%LOCALAPPDATA%\nvm\v22.*` directory first in that PowerShell process's `PATH`, verify `node -p "process.versions.modules"` prints `127`, and rerun `tests/health.test.js`. If Node 24 is required, replace the junction with a worktree-local `npm ci`. Success means the real server boots and `/api/health` passes.
+
+Windows GitHub Actions may read checked-out text fixtures with CRLF. Normalize `\r\n` to `\n` before whole-file assertions (for example `robots.txt`), then compare the exact normalized content; an LF-only local pass is not cross-platform proof.
+
 `npm run build` runs `tsc -b && vite build` inside `ui/`. The server statically serves `ui/dist/`, and `bin/ima2.js serve` auto-runs the UI build if `ui/dist/index.html` is missing and `ui/package.json` exists (dev checkout). On a packaged install with `ui/dist/` missing, it errors out.
 
 ## Architecture

@@ -51,8 +51,8 @@ import {
 import { importFromGitHubUrl, PromptImportError } from "./lib/promptImport.js";
 import { setFavoriteFlag } from "./lib/favorite.js";
 import { runResponses } from "./lib/oauthStream.js";
-import { IMAGE_MODEL, IMAGE_API_MODEL, IMAGE_ROUTE, TEXT_MODEL } from "./lib/models.js";
-import { runImagesApi, composeImagesPrompt } from "./lib/imagesApi.js";
+import { IMAGE_MODEL, IMAGE_API_MODEL, IMAGE_API_FALLBACK_MODEL, IMAGE_ROUTE, TEXT_MODEL } from "./lib/models.js";
+import { runImagesApiWithFallback, composeImagesPrompt } from "./lib/imagesApi.js";
 import {
   isValidBatchId,
   ensureBatchMeta,
@@ -863,9 +863,10 @@ async function renderViaImagesApi({
   });
   let result;
   try {
-    result = await runImagesApi({
+    result = await runImagesApiWithFallback({
       url: OAUTH_URL,
       model: IMAGE_API_MODEL,
+      fallbackModel: IMAGE_API_FALLBACK_MODEL,
       prompt: finalPrompt,
       quality,
       size,

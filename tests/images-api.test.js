@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
   runImagesApi,
+  runImagesApiWithFallback,
   composeImagesPrompt,
   normalizeImagesParams,
   stripToolOnlyGuidance,
@@ -202,5 +203,44 @@ describe("prompt + param helpers", () => {
     assert.match(p, /Be literal\./);
     assert.match(p, /Avoid defects\./);
     assert.equal(composeImagesPrompt({ userPrompt: "only" }), "only");
+  });
+});
+
+describe("runImagesApiWithFallback", () => {
+  const args = { url: "http://proxy", model: "gpt-image-2", fallbackModel: "gpt-image-2.6-sunburst", prompt: "apple" };
+  const sent = (f) => f.calls.map((c) => JSON.parse(c.init.body).model);
+
+  for (const [name, status, body] of [
+    ["model_not_found", 404, { error: { code: "model_not_found", message: "gone" } }],
+    ["a retired-model message", 400, { error: { message: "The model `gpt-image-2` has been deprecated" } }],
+    ["an empty 400", 400, ""],
+  ]) {
+    it(`retries once with the replacement on ${name}`, async () => {
+      const f = fakeFetch((_u, init) =>
+        JSON.parse(init.body).model === "gpt-image-2" ? { status, body } : { body: OK_BODY });
+      const r = await runImagesApiWithFallback({ ...args, fetchImpl: f });
+      assert.deepEqual(sent(f), ["gpt-image-2", "gpt-image-2.6-sunburst"]);
+      assert.equal(r.effectiveImage.requestedModel, "gpt-image-2.6-sunburst");
+      assert.ok(r.b64);
+    });
+  }
+
+  for (const [name, status, body] of [
+    ["safety refusal", 400, { error: { code: "moderation_blocked", message: "Your request was rejected by the safety system." } }],
+    ["transparent background", 400, { error: { message: "Transparent background is not supported for this model." } }],
+    ["usage limit", 429, { error: { message: "The usage limit has been reached" } }],
+    ["server error", 500, ""],
+  ]) {
+    it(`does not retry on ${name}`, async () => {
+      const f = fakeFetch(() => ({ status, body }));
+      await assert.rejects(runImagesApiWithFallback({ ...args, fetchImpl: f }), (e) => e.status === status);
+      assert.deepEqual(sent(f), ["gpt-image-2"]);
+    });
+  }
+
+  it("gives up after the replacement is refused too", async () => {
+    const f = fakeFetch(() => ({ status: 400, body: "" }));
+    await assert.rejects(runImagesApiWithFallback({ ...args, fetchImpl: f }), (e) => e.status === 400);
+    assert.equal(f.calls.length, 2);
   });
 });

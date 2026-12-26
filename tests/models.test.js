@@ -53,6 +53,19 @@ describe("model ids", () => {
     assert.ok(IMAGE_ROUTE === "images" || IMAGE_ROUTE === "responses");
   });
 
+  it("uses Astra for text and the optional Responses route when unset or configured with Sol", () => {
+    for (const value of [undefined, "", "   ", "gpt-6.2-sol", " GPT-6.2-SOL "]) {
+      const d = modelsUnderEnv(value === undefined ? {} : {
+        IMA2_RESPONSES_MODEL: value,
+        IMA2_TEXT_MODEL: value,
+      });
+      assert.equal(d.TEXT_MODEL, "gpt-6.3-astra");
+      assert.equal(d.IMAGE_MODEL, "gpt-6.3-astra");
+      assert.equal(d.IMAGE_ROUTE, "images");
+      assert.equal(d.IMAGE_API_MODEL, "gpt-image-2");
+    }
+  });
+
   it("honours env overrides", () => {
     const overridden = modelsUnderEnv({
       IMA2_RESPONSES_MODEL: "gpt-test-image",
